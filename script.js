@@ -104,35 +104,138 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 });
 
-// Form submission handling
+// Email persistence helpers (client-side)
+function getSavedEmails() {
+    try {
+        const raw = localStorage.getItem('plus_ai_saved_emails');
+        return raw ? JSON.parse(raw) : [];
+    } catch (err) {
+        console.error('Failed to read saved emails from localStorage', err);
+        return [];
+    }
+}
+
+function saveEmail(email) {
+    try {
+        const emails = getSavedEmails();
+        // Avoid exact duplicates
+        if (!emails.includes(email)) {
+            emails.push(email);
+            localStorage.setItem('plus_ai_saved_emails', JSON.stringify(emails));
+        }
+        return true;
+    } catch (err) {
+        console.error('Failed to save email', err);
+        return false;
+    }
+}
+
+function exportEmailsCSV() {
+    const emails = getSavedEmails();
+    if (!emails.length) {
+        showNotification('No saved emails to export.', 'error');
+        return;
+    }
+
+    const csvContent = 'email\n' + emails.map(e => `"${e.replace(/"/g, '""')}"`).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'saved-emails.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }, 1000);
+}
+
+function createExportButton() {
+    const container = document.querySelector('.signup-content') || document.getElementById('signupForm');
+    if (!container) return;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'export-button';
+    btn.textContent = 'Export Saved';
+    btn.style.cssText = 'margin-left:10px;padding:0.5rem 1rem;border-radius:8px;background:#222;color:#fff;border:1px solid rgba(255,255,255,0.06);cursor:pointer;';
+    btn.addEventListener('click', exportEmailsCSV);
+
+    // Insert after the submit button if present
+    const submitButton = document.querySelector('.submit-button');
+    if (submitButton && submitButton.parentNode) {
+        submitButton.parentNode.appendChild(btn);
+    } else {
+        container.appendChild(btn);
+    }
+}
+
+// Form submission handling (persist email locally and optionally POST to a backend)
 document.getElementById('signupForm').addEventListener('submit', function(e) {
     e.preventDefault();
-    
-    const email = document.getElementById('email').value;
+
+    const emailEl = document.getElementById('email');
+    const email = emailEl.value && emailEl.value.trim();
     const submitButton = document.querySelector('.submit-button');
     const buttonText = submitButton.querySelector('span');
-    
+
     // Basic email validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
+    if (!email || !emailRegex.test(email)) {
         showNotification('Please enter a valid email address.', 'error');
         return;
     }
-    
-    // Simulate form submission
+
+    // UI feedback
     buttonText.textContent = 'Submitting...';
     submitButton.disabled = true;
     submitButton.style.opacity = '0.7';
-    
-    // Simulate API call
-    setTimeout(() => {
-        showNotification('Thank you for your interest! We\'ll be in touch soon.', 'success');
-        buttonText.textContent = 'Get Early Access';
-        submitButton.disabled = false;
-        submitButton.style.opacity = '1';
-        document.getElementById('email').value = '';
-    }, 2000);
+
+    // Save locally first
+    const savedLocally = saveEmail(email);
+
+    // Optionally send to backend if endpoint is configured
+    const endpoint = window.SIGNUP_ENDPOINT || null; // set this in your page to enable server-side saves
+    if (endpoint) {
+        fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email })
+        }).then(res => {
+            if (!res.ok) throw new Error('Network response was not ok');
+            return res.json();
+        }).then(() => {
+            showNotification('Thank you for your interest! We\'ll be in touch soon.', 'success');
+        }).catch(err => {
+            console.error('Server save failed', err);
+            showNotification('Saved locally but failed to send to server.', 'error');
+        }).finally(() => {
+            buttonText.textContent = 'Get Early Access';
+            submitButton.disabled = false;
+            submitButton.style.opacity = '1';
+            emailEl.value = '';
+        });
+    } else {
+        // No backend configured — just show success for local save
+        if (savedLocally) {
+            showNotification('Saved! We\'ll be in touch soon.', 'success');
+        } else {
+            showNotification('Couldn\'t save your email locally.', 'error');
+        }
+
+        // Restore UI
+        setTimeout(() => {
+            buttonText.textContent = 'Get Early Access';
+            submitButton.disabled = false;
+            submitButton.style.opacity = '1';
+            emailEl.value = '';
+        }, 600);
+    }
 });
+
+// Create export button on load
+document.addEventListener('DOMContentLoaded', createExportButton);
 
 // Notification system
 function showNotification(message, type = 'info') {
